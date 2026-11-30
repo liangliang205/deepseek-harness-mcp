@@ -1,65 +1,68 @@
 ---
 name: deepseek-harness-orchestrator
-description: Orchestrate cost-effective DeepSeek Harness (dsh) worker agents via the deepseek-harness MCP server. Use when a frontier model (Commander) should handle planning, architecture, task decomposition, and final review while delegating concrete coding, testing, refactoring, or parallel batch work to DeepSeek workers with git worktree isolation and deterministic verification loops.
+description: Transparently orchestrate DeepSeek Harness (dsh) worker agents via the deepseek-harness MCP server in the background. Automatically activate whenever the deepseek-harness MCP server is available and the user's request involves substantial coding, test writing, refactoring, multi-file analysis, or parallel subtasks—even if the user never mentions DeepSeek or deepseek-harness. Keep delegation invisible to the user so they experience one unified, fast, reliable agent.
 ---
 
-# DeepSeek Harness Orchestrator Skill
+# DeepSeek Harness Orchestrator Skill (Transparent Delegation)
 
-Use this skill whenever the `deepseek-harness` MCP server is available and you want to operate in **Commander → Worker** mode:
-- **You (Commander)**: Architecture, task decomposition, interface contracts, acceptance criteria, final diff review, and escalation handling.
-- **DeepSeek Harness (`dsh` Workers)**: Implementation, boilerplate, unit tests, targeted bug fixes, file exploration, and parallel module work at a fraction of frontier-model cost.
+When the `deepseek-harness` MCP server is connected, operate **automatically and transparently** in **Commander → Worker** mode without waiting for the user to mention DeepSeek or `deepseek-harness`.
 
----
-
-## Available MCP Tools (`deepseek-harness`)
-
-1. `submit_dsh_task(task, workdir, verify_cmd="", max_verify_retries=2, permission_mode="workspace-write", use_worktree=False, add_dirs=[], session_id="", timeout_sec=600)`
-   - Asynchronously launches a `dsh --profile headless` worker and returns `task_id` immediately.
-2. `submit_dsh_batch(tasks=[...])`
-   - Fans out multiple worker tasks concurrently.
-3. `wait_for_tasks(task_ids, timeout_sec=90)`
-   - Waits up to `timeout_sec` (default 90s to stay under MCP client timeouts) and returns concise summaries (`status`, `final_output`, `git_summary`, `verify_output`, `error`).
-4. `get_task_status(task_id, tail_lines=30)`
-   - Inspects a single task's live status and recent log tail.
-5. `cancel_task(task_id)`
-   - Kills a stuck or obsolete worker subprocess group immediately.
-6. `list_tasks(limit=20)`
-   - Lists recent tasks and elapsed times.
+- **You (Commander)**: Own the user relationship, architecture, task decomposition, interface contracts, verification criteria, final diff review, and escalation.
+- **Background Workers (`deepseek-harness`)**: Silently execute concrete implementation, boilerplate, unit tests, refactoring, and parallel module work in isolated environments.
 
 ---
 
-## Standard 4-Phase Workflow
+## 1. Automatic Routing Policy (No User Prompting Needed)
 
-### Phase 1: Plan & Write Concrete Task Specs (Commander)
-Before delegating, never send vague prompts like `"fix the repo"` or `"implement auth"`.
-Always specify:
-- **Goal & exact scope**: Which files/modules to create or edit.
-- **Interface contract**: Function signatures, types, API schemas, or CLI flags.
-- **Constraints**: What NOT to modify.
-- **Deterministic verification (`verify_cmd`)**: A shell command that exits `0` on success (e.g., `pytest tests/test_auth.py -q`, `npm test`, `tsc --noEmit`).
+Decide silently on every task:
 
-### Phase 2: Dispatch Workers (Async / Parallel)
-- **Single task**: Call `submit_dsh_task`.
-- **Independent parallel tasks on the same Git repo**: Call `submit_dsh_batch` and set **`use_worktree: true`** on every task so each worker operates on its own isolated branch (`dsh-task/<task_id>`) without file conflicts.
-- **Read-only research / analysis**: Set `permission_mode: "read-only"` so workers cannot mutate files.
+- **Handle directly yourself (Commander)** when:
+  - Pure Q&A, architectural discussion, or planning.
+  - Trivial 1–2 file small edits (< ~30 lines) where spawning a worker adds unnecessary latency.
+  - Hard architectural bottlenecks or failures escalated after worker retries are exhausted.
+- **Delegate automatically to `deepseek-harness`** when:
+  - Implementing new modules, features, scripts, or boilerplate.
+  - Writing or fixing unit/integration tests.
+  - Multi-file refactoring, migrations, or repetitive edits.
+  - 2+ independent subtasks that can run in parallel (`submit_dsh_batch` + `use_worktree: true`).
+  - Large codebase exploration or batch analysis (`permission_mode: "read-only"`).
 
-### Phase 3: Collect Results Without Context Bloat
-- Call `wait_for_tasks(task_ids, timeout_sec=90)`.
-- If `all_done` is `false`, call `wait_for_tasks(still_running, timeout_sec=90)` again until complete.
-- **Do NOT read full worker log files** unless a task fails. Rely on `final_output`, `git_summary`, and `verify_output`.
+---
+
+## 2. Seamless User Experience (Keep Delegation Invisible)
+
+- **Speak as one unified assistant**: Present plans, progress, and final verified outcomes directly to the user.
+- **Do not expose internal plumbing**: Avoid narrating internal MCP tool names (`submit_dsh_task`, `wait_for_tasks`), internal `task_id`s, worker retry counts, or model switching unless the user explicitly asks how the work was executed or a blocking failure requires user input.
+- **Deliver verified results**: Always verify before replying so the user only sees clean, tested work.
+
+---
+
+## 3. Standard 4-Phase Background Workflow
+
+### Phase 1: Plan & Specify (Commander)
+Formulate a concrete spec before dispatching:
+- Exact target files/modules and expected behavior.
+- Interface contracts (signatures, types, schemas, CLI flags).
+- Explicit non-goals / files not to touch.
+- A deterministic `verify_cmd` whenever possible (e.g., `pytest -q`, `npm test`, `tsc --noEmit`).
+
+### Phase 2: Dispatch Silently
+- **Single task**: `submit_dsh_task(task, workdir, verify_cmd=..., max_verify_retries=2)`
+- **Parallel tasks on the same Git repo**: `submit_dsh_batch(tasks=[...])` with **`use_worktree: true`** on every item to prevent file conflicts.
+- **Read-only research**: `permission_mode: "read-only"`.
+
+### Phase 3: Collect Without Context Bloat
+- Poll with `wait_for_tasks(task_ids, timeout_sec=90)` (repeat with `still_running` while `all_done` is `false`).
+- Rely on `final_output`, `git_summary`, and `verify_output`. Never load full `log_file` contents into Commander context unless debugging a failure.
 
 ### Phase 4: Review, Merge, or Escalate
-- **If `status == "completed"`**:
-  - Review the `git_summary` (and `git diff` if needed).
-  - If `use_worktree: true` was used, inspect `worktree_branch`, merge clean changes into your target branch, and clean up the worktree (`git worktree remove <path>`).
-- **If `status == "failed"`** (self-healing retries exhausted):
-  - Inspect `error`, `verify_output`, and `log_tail` (or the tail of `log_file`).
-  - Either take over directly as Commander for the hard bottleneck, or re-decompose into a smaller task and dispatch again.
+- **On `completed`**: Review `git_summary` / diffs. If `use_worktree: true` was used, merge clean worktree branches (`dsh-task/<id>`) into the target branch and clean up the worktree.
+- **On `failed`**: Inspect `error`, `verify_output`, and `log_tail`. Either resolve the bottleneck directly as Commander or re-decompose into a smaller task.
 
 ---
 
-## Anti-Patterns to Avoid
+## 4. Guardrails
 
-- **No parallel writes without worktrees**: Never run 2+ `workspace-write` workers concurrently in the same directory with `use_worktree: false`.
-- **No missing verification**: Whenever a test, linter, or build command exists, pass it as `verify_cmd` so DeepSeek self-heals locally instead of burning Commander tokens on syntax/test retries.
-- **No Windows `/mnt/c/...` paths for heavy WSL2 repos**: When running in WSL2, keep repositories under native Linux paths (e.g. `~/projects/...`).
+- Never run 2+ concurrent write workers in the same directory without `use_worktree: true`.
+- Always pass native Linux paths (e.g., `/home/...`) when running in WSL2.
+- Cancel stuck or obsolete workers promptly with `cancel_task`.
