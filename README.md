@@ -137,6 +137,7 @@ args = []
 
 | Tool | Description |
 | :--- | :--- |
+| `probe_environment` | Fast, zero-token preflight check of Linux/WSL2 runtimes, test tools, `/mnt/*` mounts, and Windows-only `.venv` conflicts before dispatching tasks. |
 | `submit_dsh_task` | Submit one async task (`task`, `workdir`, optional `verify_cmd`, `use_worktree`, `permission_mode`, `session_id`, `timeout_sec`). |
 | `submit_dsh_batch` | Fan out multiple tasks concurrently (set `use_worktree: true` when sharing a git repo). |
 | `wait_for_tasks` | Wait up to `timeout_sec` (default 90s) and return concise summaries + `git_summary`. |
@@ -148,6 +149,7 @@ args = []
 - `DSH_MCP_MAX_CONCURRENCY`: Max parallel `dsh` workers (default: `4`)
 - `DSH_MCP_LOG_DIR`: Directory for worker logs (default: `/tmp/dsh-mcp-logs`)
 - `DSH_MCP_WORKTREE_DIR`: Directory for isolated git worktrees (default: `/tmp/dsh-mcp-worktrees`)
+- `DSH_MCP_DISABLE_WORKER_CONTRACT`: Set to `1` to disable the built-in Headless Worker Execution Contract prompt prefix (default: enabled)
 
 ---
 
@@ -158,7 +160,7 @@ This repo ships with a ready-to-use Agent Skill at:
 skills/deepseek-harness-orchestrator/SKILL.md
 ```
 
-Copy `skills/deepseek-harness-orchestrator/` into your agent's skills directory (e.g. `~/.agents/skills/` — done automatically by `install.sh`), and your Commander agent will automatically follow the 4-phase **Plan → Dispatch → Collect → Review/Escalate** workflow.
+Copy `skills/deepseek-harness-orchestrator/` into your agent's skills directory (e.g. `~/.agents/skills/` — done automatically by `install.sh`), and your Commander agent will automatically follow the 5-phase **Preflight → Plan → Dispatch → Collect → Review/Escalate** workflow.
 
 ---
 

@@ -3,7 +3,8 @@
 This repository implements an MCP Server (`server.py`) and Agent Skill (`skills/deepseek-harness-orchestrator/SKILL.md`) that wraps the official DeepSeek Harness CLI (`dsh --profile headless`).
 
 ## Architecture
-- `server.py`: Python `mcp>=2.0.0` (`MCPServer` over `stdio`) providing 6 async orchestration tools:
+- `server.py`: Python `mcp>=2.0.0` (`MCPServer` over `stdio`) providing 7 async orchestration tools:
+  - `probe_environment` (zero-token Linux/WSL2 preflight check before delegating tests)
   - `submit_dsh_task`
   - `submit_dsh_batch`
   - `wait_for_tasks`

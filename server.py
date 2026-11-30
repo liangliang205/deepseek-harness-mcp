@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import signal
 import time
 import uuid
@@ -33,6 +34,22 @@ WORKTREE_BASE.mkdir(parents=True, exist_ok=True)
 
 MAX_CONCURRENT_TASKS = int(os.environ.get("DSH_MCP_MAX_CONCURRENCY", "4"))
 _SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_TASKS)
+
+DISABLE_WORKER_CONTRACT = os.environ.get("DSH_MCP_DISABLE_WORKER_CONTRACT", "").lower() in ("1", "true", "yes")
+
+WORKER_EXECUTION_CONTRACT = """[HEADLESS WORKER EXECUTION CONTRACT]
+You are running autonomously in headless mode. Follow these strict rules:
+1. Never ask clarifying questions; make reasonable, minimal engineering decisions and proceed.
+2. Stay strictly within the requested scope; do not refactor or touch unrelated files.
+3. Never weaken, skip, or tamper with existing tests/assertions to make verification pass.
+4. Verify your changes using the exact command provided (if any). Do NOT waste time guessing test setups or installing missing global toolchains; if required runtime/test tools are missing in Linux, stop promptly and report them under Blockers.
+5. Keep your final response concise and structured:
+   - Changes: bullet list of modified/created files and what changed
+   - Verification: commands run and pass/fail status
+   - Blockers: any unresolved issues (or "None")
+
+[TASK]
+"""
 
 
 @dataclass
@@ -251,7 +268,7 @@ async def _execute_task(rec: TaskRecord) -> None:
                     log_fp.write(f"=== Created git worktree: {wt_path} (branch: {branch}) ===\n")
                     log_fp.flush()
 
-                current_prompt = rec.task
+                current_prompt = rec.task if DISABLE_WORKER_CONTRACT else (WORKER_EXECUTION_CONTRACT + rec.task)
                 max_attempts = 1 + (rec.max_verify_retries if rec.verify_cmd else 0)
 
                 for attempt in range(1, max_attempts + 1):
@@ -291,12 +308,18 @@ async def _execute_task(rec: TaskRecord) -> None:
                         break
 
                     if attempt < max_attempts:
-                        current_prompt = (
+                        retry_prompt = (
                             f"Your previous changes failed verification.\n"
                             f"Verification command: `{rec.verify_cmd}` (exit code {v_rc})\n\n"
                             f"Verification output:\n```\n{_truncate(v_out, 3000)}\n```\n\n"
                             f"Original goal:\n{rec.task}\n\n"
-                            f"Please diagnose and fix the issue, then confirm."
+                            f"Fix the root cause without weakening or skipping tests, stay within scope, "
+                            f"and reply concisely (Changes / Verification / Blockers)."
+                        )
+                        current_prompt = (
+                            retry_prompt
+                            if DISABLE_WORKER_CONTRACT
+                            else (WORKER_EXECUTION_CONTRACT + retry_prompt)
                         )
                     else:
                         rec.status = "failed"
@@ -337,6 +360,95 @@ def _serialize_task(rec: TaskRecord, tail_lines: int = 30) -> dict[str, Any]:
         "log_file": str(rec.log_file),
         "log_tail": _truncate(log_tail, 2000) if rec.status in ("running", "verifying", "retrying", "failed") else None,
     }
+
+
+@mcp.tool()
+async def probe_environment(
+    workdir: str,
+    commands: list[str] | None = None,
+) -> str:
+    """
+    Fast, zero-LLM-token preflight check of the Linux/WSL2 execution environment before
+    dispatching tasks to DeepSeek Harness.
+
+    Checks:
+    - Whether `workdir` exists, is a git repo, and whether it sits on a slow Windows mount (/mnt/*).
+    - Project markers (pyproject.toml, package.json, Cargo.toml, go.mod, etc.).
+    - Whether `.venv` / `venv` is Linux-compatible or Windows-only (Scripts/python.exe without bin/python).
+    - Availability of common runtimes/test runners plus any caller-specified `commands`.
+    """
+    wd = Path(workdir).expanduser()
+    if not wd.is_dir():
+        return json.dumps({"exists": False, "error": f"workdir does not exist in Linux/WSL2: {workdir}"}, ensure_ascii=False)
+
+    resolved = wd.resolve()
+    is_windows_mount = str(resolved).startswith("/mnt/")
+    git_rc, _ = await _run_shell_capture(["git", "rev-parse", "--is-inside-work-tree"], cwd=str(resolved), timeout=5)
+
+    markers = [
+        f
+        for f in (
+            "pyproject.toml",
+            "requirements.txt",
+            "setup.py",
+            "package.json",
+            "tsconfig.json",
+            "Cargo.toml",
+            "go.mod",
+            "pom.xml",
+            "build.gradle",
+            "Makefile",
+            "pytest.ini",
+        )
+        if (resolved / f).exists()
+    ]
+
+    # Detect Linux vs Windows-only virtualenvs
+    venv_status: dict[str, Any] = {}
+    for vname in (".venv", "venv"):
+        vdir = resolved / vname
+        if vdir.is_dir():
+            has_linux = (vdir / "bin" / "python").exists() or (vdir / "bin" / "python3").exists()
+            has_win = (vdir / "Scripts" / "python.exe").exists()
+            venv_status[vname] = {
+                "linux_usable": has_linux,
+                "windows_only": has_win and not has_linux,
+                "pytest_path": str(vdir / "bin" / "pytest") if (vdir / "bin" / "pytest").exists() else None,
+            }
+
+    default_cmds = ["python3", "uv", "pytest", "node", "npm", "pnpm", "git", "go", "cargo", "javac", "docker"]
+    check_list = list(dict.fromkeys((commands or []) + default_cmds))
+    available_tools = {c: shutil.which(c) for c in check_list}
+
+    warnings: list[str] = []
+    if is_windows_mount:
+        warnings.append(
+            "workdir is on a Windows mount (/mnt/*): file I/O is slower and Windows-compiled dependencies "
+            "(node_modules, .venv/Scripts, native binaries) will NOT run natively in Linux/WSL2."
+        )
+    for vname, info in venv_status.items():
+        if info["windows_only"]:
+            warnings.append(
+                f"{vname} is Windows-only (has Scripts/python.exe, no bin/python). "
+                "Do NOT tell DeepSeek to run tests via this venv in WSL2; either delegate code-only edits "
+                "and run tests on Windows, or specify a working Linux test command."
+            )
+
+    return json.dumps(
+        {
+            "exists": True,
+            "workdir": str(resolved),
+            "is_git_repo": git_rc == 0,
+            "is_windows_mount": is_windows_mount,
+            "project_markers": markers,
+            "venvs": venv_status,
+            "available_tools": {k: v for k, v in available_tools.items() if v is not None},
+            "missing_requested_tools": [c for c in (commands or []) if not available_tools.get(c)],
+            "warnings": warnings,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 @mcp.tool()

@@ -37,7 +37,16 @@ Decide silently on every task:
 
 ---
 
-## 3. Standard 4-Phase Background Workflow
+## 3. Standard 5-Phase Background Workflow
+
+### Phase 0: Preflight Environment Check (MANDATORY before delegating build/test work)
+DeepSeek Harness runs inside Linux/WSL2, while the user's project may live on Windows (`/mnt/...`) or depend on Windows-only toolchains. **Never let DeepSeek waste time guessing how to run tests in Linux.**
+1. Call `probe_environment(workdir, commands=[...])` first (takes <1s, zero LLM tokens).
+2. Inspect `available_tools`, `venvs`, `is_windows_mount`, and `warnings`:
+   - **If Linux runtime & test runner are ready**: Put the **exact verified command** (e.g., `/path/.venv/bin/pytest -q` or `uv run pytest`) into both the task spec and `verify_cmd`.
+   - **If the project relies on Windows-only dependencies** (e.g., `windows_only: true` venv, Windows-built `node_modules`, or missing Linux toolchain):
+     - Delegate **code edits / static checks only** to DeepSeek (explicitly instruct it: *"Do NOT attempt to run tests in Linux; only edit code and run syntax check if available"*, and leave `verify_cmd=""` or use a lightweight syntax check like `python3 -m py_compile ...`).
+     - Run the real test suite yourself on Windows after DeepSeek finishes.
 
 ### Phase 1: Plan & Specify (Commander)
 Formulate a concrete spec before dispatching:
