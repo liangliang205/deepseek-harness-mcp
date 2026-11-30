@@ -1,0 +1,13 @@
+[project]
+name = "deepseek-harness-mcp"
+version = "0.1.0"
+description = "An MCP Server & Agent Skill wrapping DeepSeek Harness (dsh headless) so frontier models can orchestrate DeepSeek workers with async queues, git worktree isolation, and deterministic verification loops."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.0.0",
+]
+
+[tool.uv]
+package = false
