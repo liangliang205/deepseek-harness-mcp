@@ -78,10 +78,14 @@ Formulate a concrete spec before dispatching:
 - Explicit non-goals / files not to touch.
 - A deterministic `verify_cmd` whenever Linux tools are available.
 
-### Phase 2: Dispatch Workers
-- **Single task**: `submit_dsh_task(task, workdir, verify_cmd=..., max_verify_retries=2)`
-- **Parallel tasks on the same Git repo**: `submit_dsh_batch(tasks=[...])` with **`use_worktree: true`** on every item to prevent file conflicts.
+### Phase 2: Dispatch Workers (Detached & Crash-Safe)
+- **Single task**: `submit_dsh_task(task, workdir, verify_cmd=..., caller_agent="<your_agent_name>", allowed_scope=[...], max_verify_retries=2)`
+  - Always pass `caller_agent` (e.g. `"codex"`, `"antigravity"`, `"claude"`) and `allowed_scope` (target files/dirs for the 3-minute Watchdog drift check).
+- **Parallel tasks on the same Git repo**: `submit_dsh_batch(tasks=[...])` with **`use_worktree: true`** on every item to prevent file conflicts (default concurrency is `1`, user-configurable via `DSH_MCP_MAX_CONCURRENCY`).
 - **Read-only research**: `permission_mode: "read-only"`.
+- **Cross-Agent Recovery (When a prior Main Agent hit quota limits or exited)**:
+  - All tasks & logs persist on disk at `D:\superagent\hub\tasks\` and `D:\superagent\hub\SUBAGENT_TASKS.md`.
+  - To resume or review work started by another agent/session, call `list_tasks()` and `get_task_status(task_id)` (or `wait_for_tasks([task_id])` if still running).
 
 ### Phase 3: Collect Without Context Bloat
 - Poll with `wait_for_tasks(task_ids, timeout_sec=90)` (repeat with `still_running` while `all_done` is `false`).

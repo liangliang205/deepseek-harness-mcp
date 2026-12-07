@@ -3,8 +3,8 @@
 # IMPORTANT: Nothing may write to stdout before the MCP server starts.
 set -euo pipefail
 
-# 1. Silently extract relevant env exports from shell rc files if not already set
-for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+# 1. Silently extract relevant env exports from shell rc / secret files if not already set
+for rc in "$HOME/.superagent-secrets.env" "$HOME/.bashrc" "$HOME/.zshrc"; do
   if [ -f "$rc" ]; then
     # shellcheck disable=SC1090
     eval "$(grep -E '^[[:space:]]*export[[:space:]]+(DEEPSEEK_API_KEY|DSH_[A-Z0-9_]+|http_proxy|https_proxy|all_proxy|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|no_proxy|NO_PROXY)=' "$rc" || true)" >/dev/null 2>&1 || true
